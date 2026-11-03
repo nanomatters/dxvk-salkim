@@ -2819,8 +2819,6 @@ namespace dxvk {
     std::optional<uint32_t> evictedChunk;
 
     for (auto chunkIndex : chunkIndices) {
-      std::unique_lock lock(m_resourceMutex);
-
       bool isDedicatedAllocationList = chunkIndex >= pool.chunks.size();
 
       const auto& allocationList = isDedicatedAllocationList
@@ -2832,23 +2830,22 @@ namespace dxvk {
       VkDeviceSize memoryEvicted = 0u;
 
       for (auto a : allocationList) {
-        if (!a->flags().test(DxvkAllocationFlag::CanMove)
-         || a->getMemoryInfo().size > pool.maxChunkSize)
-          continue;
+        Rc<DxvkPagedResource> resource;
 
-        // Look up resource by its cookie
-        auto entry = m_resourceMap.find(a->m_resourceCookie.load(std::memory_order_relaxed));
+        {
+          std::lock_guard lock(m_resourceMutex);
 
-        if (entry == m_resourceMap.end())
-          continue;
+          if (!a->flags().test(DxvkAllocationFlag::CanMove)
+           || a->getMemoryInfo().size > pool.maxChunkSize)
+            continue;
 
-        // Try to acquire resource and request its eviction
-        auto resource = entry->second->tryAcquire();
+          auto entry = m_resourceMap.find(a->m_resourceCookie.load(std::memory_order_relaxed));
 
-        if (!resource)
-          continue;
+          if (entry != m_resourceMap.end() && entry->second->requestEviction())
+            resource = entry->second->tryAcquire();
+        }
 
-        if (resource->requestEviction()) {
+        if (resource) {
           if (m_relocations.addResource(std::move(resource), a, DxvkAllocationMode::NoDeviceMemory, true))
             memoryEvicted += a->getMemoryInfo().size;
         }
