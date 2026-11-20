@@ -234,7 +234,7 @@ namespace dxvk {
      * Creates a logical device for this adapter.
      * \returns Device handle
      */
-    Rc<DxvkDevice> createDevice();
+    Rc<DxvkDevice> createDevice(bool enableVideoDecode = false);
     
     /**
      * \brief Imports a foreign device
@@ -338,7 +338,7 @@ namespace dxvk {
     high_resolution_clock::time_point                        m_memBudgetTime = { };
     std::optional<VkPhysicalDeviceMemoryBudgetPropertiesEXT> m_memBudget;
 
-    Rc<DxvkDevice> createDevice(bool safeMode);
+    Rc<DxvkDevice> tryCreateDevice(bool enableVideoDecode, bool safeMode, bool* usedVideoDecode = nullptr);
 
   };
   
