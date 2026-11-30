@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dxvk_shading_rate.h"
+
 #include <limits>
 
 #include "dxvk_bind_mask.h"
@@ -1249,6 +1251,18 @@ namespace dxvk {
             uint32_t                viewportCount,
       const VkViewport*             viewports) {
       m_vkd->vkCmdSetViewportWithCount(getCmdBuffer(), viewportCount, viewports);
+    }
+
+    void cmdSetShadingRateImage(VkImageView view, const DxvkShadingRateState& state) {
+      auto cmd = getCmdBuffer();
+      m_vkd->vkCmdSetShadingRateImageEnableNV(cmd, state.enabled);
+      if (state.enabled) {
+        std::array<VkShadingRatePaletteNV, 16> palettes;
+        for (uint32_t i = 0u; i < palettes.size(); i++)
+          palettes[i] = {16u, state.palettes[i].data()};
+        m_vkd->vkCmdSetViewportShadingRatePaletteNV(cmd, 0u, palettes.size(), palettes.data());
+        m_vkd->vkCmdBindShadingRateImageNV(cmd, view, VK_IMAGE_LAYOUT_GENERAL);
+      }
     }
 
 

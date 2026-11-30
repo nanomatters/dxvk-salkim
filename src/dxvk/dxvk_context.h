@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dxvk_shading_rate.h"
+
 #include "dxvk_barrier.h"
 #include "dxvk_bind_mask.h"
 #include "dxvk_cmdlist.h"
@@ -1106,6 +1108,15 @@ namespace dxvk {
      */
     void setInputAssemblyState(
       const DxvkInputAssemblyState& ia);
+
+    /**
+     * \brief Sets native shading-rate image state
+     * \param [in] view Rate index image, or null for index zero
+     * \param [in] state Global enable and per-viewport palettes
+     */
+    void setShadingRateImage(
+      const Rc<DxvkImageView>& view,
+      const DxvkShadingRateState& state);
     
     /**
      * \brief Sets input layout
@@ -1319,6 +1330,9 @@ namespace dxvk {
   private:
     
     Rc<DxvkDevice>          m_device;
+    Rc<DxvkImageView>       m_shadingRateView;
+    DxvkShadingRateState    m_shadingRateState;
+    bool                   m_shadingRateDirty = true;
     DxvkObjects*            m_common;
 
     uint64_t                m_frameCount = 0u;

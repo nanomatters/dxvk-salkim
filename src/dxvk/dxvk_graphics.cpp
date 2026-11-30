@@ -586,6 +586,10 @@ namespace dxvk {
     const DxvkDevice*                     device,
     const DxvkGraphicsPipelineStateInfo&  state,
     const DxvkGraphicsPipelineShaders&    shaders) {
+    if (device->canUseShadingRateImage()) {
+      vpShadingRateInfo.viewportCount = 16u;
+      vpShadingRateInfo.pNext = std::exchange(vpInfo.pNext, &vpShadingRateInfo);
+    }
     // Set up tessellation state
     tsInfo.patchControlPoints = state.ia.patchVertexCount();
     
@@ -802,6 +806,10 @@ namespace dxvk {
       dyStates[dyInfo.dynamicStateCount++] = VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE;
       dyStates[dyInfo.dynamicStateCount++] = VK_DYNAMIC_STATE_CULL_MODE;
       dyStates[dyInfo.dynamicStateCount++] = VK_DYNAMIC_STATE_FRONT_FACE;
+      if (device->canUseShadingRateImage()) {
+        dyStates[dyInfo.dynamicStateCount++] = VK_DYNAMIC_STATE_SHADING_RATE_IMAGE_ENABLE_NV;
+        dyStates[dyInfo.dynamicStateCount++] = VK_DYNAMIC_STATE_VIEWPORT_SHADING_RATE_PALETTE_NV;
+      }
 
       if (state.useDynamicDepthBounds() && device->features().core.features.depthBounds) {
         dyStates[dyInfo.dynamicStateCount++] = VK_DYNAMIC_STATE_DEPTH_BOUNDS;
