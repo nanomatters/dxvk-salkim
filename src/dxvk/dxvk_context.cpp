@@ -55,6 +55,9 @@ namespace dxvk {
     if (m_device->features().extTransformFeedback.transformFeedback)
       m_renderPassBarrierDst.stages |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
 
+    if (m_device->canUseShadingRateImage())
+      m_renderPassBarrierDst.stages |= VK_PIPELINE_STAGE_SHADING_RATE_IMAGE_BIT_NV;
+
     // Store the lifetime tracking bit as a context feature so
     // that we don't have to scan device features at draw time
     if (m_device->mustTrackPipelineLifetime())
@@ -1393,6 +1396,9 @@ namespace dxvk {
     // Invalidate active image descriptors
     if (usage & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT))
       m_descriptorState.dirtyViews(image->getShaderStages());
+
+    if (m_shadingRateView && m_shadingRateView->image() == image)
+      m_shadingRateDirty = true;
 
     // Ensure that the image is in its default layout before invalidation
     if (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
@@ -6137,6 +6143,7 @@ namespace dxvk {
 
   void DxvkContext::beginRenderPass() {
     if (!m_flags.test(DxvkContextFlag::GpRenderPassActive)) {
+      m_shadingRateDirty = true;
       if (unlikely(m_features.test(DxvkContextFeature::DebugUtils)))
         popDebugRegion(util::DxvkDebugLabelType::InternalBarrierControl);
 
@@ -6749,6 +6756,7 @@ namespace dxvk {
   
   
   void DxvkContext::unbindGraphicsPipeline() {
+    m_shadingRateDirty = true;
     m_flags.set(DxvkContextFlag::GpDirtyPipeline,
                 DxvkContextFlag::GpDirtyPipelineState,
                 DxvkContextFlag::GpDirtyVertexBuffers,
@@ -8277,6 +8285,13 @@ namespace dxvk {
   
   template<bool Indexed, bool Indirect, bool Resolve>
   bool DxvkContext::commitGraphicsState() {
+    if (m_shadingRateState.enabled && m_shadingRateView) {
+      if (checkImageViewBarrier<VK_PIPELINE_BIND_POINT_GRAPHICS>(m_shadingRateView,
+          VK_ACCESS_SHADING_RATE_IMAGE_READ_BIT_NV, DxvkAccessOp::None)) {
+        endCurrentPass(true);
+        flushBarriers();
+      }
+    }
     if (m_flags.test(DxvkContextFlag::GpDirtyPipeline)) {
       if (unlikely(!this->updateGraphicsPipeline()))
         return false;
@@ -8436,6 +8451,20 @@ namespace dxvk {
       this->updateTransformFeedbackState();
     
     this->updateDynamicState();
+
+    if (m_device->canUseShadingRateImage()) {
+      if (m_shadingRateDirty) {
+        m_cmd->cmdSetShadingRateImage(m_shadingRateView ? m_shadingRateView->handle() : VK_NULL_HANDLE,
+          m_shadingRateState);
+        m_shadingRateDirty = false;
+      }
+      if (m_shadingRateState.enabled && m_shadingRateView) {
+        accessImage(DxvkCmdBuffer::ExecBuffer, *m_shadingRateView,
+          VK_PIPELINE_STAGE_SHADING_RATE_IMAGE_BIT_NV, VK_ACCESS_SHADING_RATE_IMAGE_READ_BIT_NV, DxvkAccessOp::None);
+        m_cmd->track(m_shadingRateView->image(), DxvkAccess::Read);
+        m_renderPassBarrierSrc.stages |= VK_PIPELINE_STAGE_SHADING_RATE_IMAGE_BIT_NV;
+      }
+    }
     
     if (m_flags.all(DxvkContextFlag::GpHasPushData, DxvkContextFlag::DirtyPushData))
       this->updatePushData<VK_PIPELINE_BIND_POINT_GRAPHICS>();
@@ -8447,6 +8476,37 @@ namespace dxvk {
   }
   
   
+  void DxvkContext::setShadingRateImage(
+    const Rc<DxvkImageView>& view,
+    const DxvkShadingRateState& state) {
+    if (!m_device->canUseShadingRateImage())
+      return;
+    if (view != m_shadingRateView) {
+      endCurrentPass(true);
+      if (view) {
+        const VkFormat format = VK_FORMAT_R8_UINT;
+        DxvkImageUsageInfo usage;
+        usage.flags = VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+        usage.usage = VK_IMAGE_USAGE_SHADING_RATE_IMAGE_BIT_NV;
+        usage.stages = VK_PIPELINE_STAGE_SHADING_RATE_IMAGE_BIT_NV;
+        usage.access = VK_ACCESS_SHADING_RATE_IMAGE_READ_BIT_NV;
+        usage.layout = VK_IMAGE_LAYOUT_GENERAL;
+        usage.viewFormatCount = 1u;
+        usage.viewFormats = &format;
+        if (!ensureImageCompatibility(view->image(), usage)) {
+          Logger::err("DXVK: Shading-rate image usage upgrade failed");
+          m_shadingRateView = nullptr;
+          m_shadingRateState = DxvkShadingRateState();
+          m_shadingRateDirty = true;
+          return;
+        }
+      }
+    }
+    m_shadingRateView = view;
+    m_shadingRateState = state;
+    m_shadingRateDirty = true;
+  }
+
   template<VkPipelineBindPoint BindPoint>
   bool DxvkContext::checkResourceHazards(
     const DxvkPipelineBindings*     layout) {
