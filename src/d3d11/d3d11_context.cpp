@@ -14,6 +14,7 @@ namespace dxvk {
           DxvkCsChunkFlags        CsFlags)
   : D3D11DeviceChild<ID3D11DeviceContext4>(pParent),
     m_contextExt(GetTypedContext()),
+    m_contextVrs(GetTypedContext()),
     m_annotation(GetTypedContext(), Device),
     m_device    (Device),
     m_flags     (ContextFlags),
@@ -102,6 +103,11 @@ namespace dxvk {
     if (riid == __uuidof(ID3DUserDefinedAnnotation)
      || riid == __uuidof(IDXVKUserDefinedAnnotation)) {
       *ppvObject = ref(&m_annotation);
+      return S_OK;
+    }
+
+    if (riid == __uuidof(ID3D11VkExtVrsContext)) {
+      *ppvObject = ref(&m_contextVrs);
       return S_OK;
     }
 
@@ -4886,6 +4892,7 @@ namespace dxvk {
       // Reset dynamic states
       ctx->setBlendConstants(DxvkBlendConstants { 1.0f, 1.0f, 1.0f, 1.0f });
       ctx->setStencilReference(D3D11_DEFAULT_STENCIL_REFERENCE);
+      ctx->setShadingRateImage(nullptr, DxvkShadingRateState());
 
       // Reset viewports
       DxvkViewport viewport = { };
@@ -4959,6 +4966,7 @@ namespace dxvk {
 
   template<typename ContextType>
   void D3D11CommonContext<ContextType>::ResetContextState() {
+    m_state.vrs = { };
     // Reset shaders
     m_state.vs = nullptr;
     m_state.hs = nullptr;
@@ -5099,6 +5107,11 @@ namespace dxvk {
 
   template<typename ContextType>
   void D3D11CommonContext<ContextType>::RestoreCommandListState() {
+    if (m_device->canUseShadingRateImage()) {
+      EmitCs([cView = m_state.vrs.image, cState = m_state.vrs.state] (DxvkContext* ctx) {
+        ctx->setShadingRateImage(cView, cState);
+      });
+    }
     BindFramebuffer();
 
     BindShader<D3D11ShaderType::eVertex>(GetCommonShader(m_state.vs.ptr()));

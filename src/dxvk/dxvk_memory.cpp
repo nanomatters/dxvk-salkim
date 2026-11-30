@@ -215,7 +215,8 @@ namespace dxvk {
     auto& descriptor = m_views.emplace(std::piecewise_construct,
       std::tuple(key), std::tuple()).first->second;
 
-    VkImageUsageFlags renderTargetUsage = key.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    VkImageUsageFlags nativeViewUsage = key.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+      | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SHADING_RATE_IMAGE_BIT_NV);
     VkImageUsageFlags shaderResourceUsage = key.usage & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT);
 
     VkImageViewUsageCreateInfo usage = { VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO };
@@ -232,14 +233,14 @@ namespace dxvk {
     viewInfo.subresourceRange.baseArrayLayer = key.layerIndex;
     viewInfo.subresourceRange.layerCount = key.layerCount;
 
-    if (renderTargetUsage || !m_device->canUseDescriptorHeap() || m_device->hasCudaInterop()) {
+    if (nativeViewUsage || !m_device->canUseDescriptorHeap() || m_device->hasCudaInterop()) {
       descriptor.legacy.image.imageLayout = key.layout;
 
       VkResult vr = vk->vkCreateImageView(
         vk->device(), &viewInfo, nullptr, &descriptor.legacy.image.imageView);
 
       // Not fatal on descriptor heap path
-      if (vr && (renderTargetUsage || !m_device->canUseDescriptorHeap()))
+      if (vr && (nativeViewUsage || !m_device->canUseDescriptorHeap()))
         throw DxvkError(str::format("Failed to create image view: ", vr));
 
       if (vr)

@@ -377,6 +377,11 @@ namespace dxvk {
       dynamicStates.push_back(VK_DYNAMIC_STATE_CULL_MODE);
       dynamicStates.push_back(VK_DYNAMIC_STATE_FRONT_FACE);
 
+      if (m_device->canUseShadingRateImage()) {
+        dynamicStates.push_back(VK_DYNAMIC_STATE_SHADING_RATE_IMAGE_ENABLE_NV);
+        dynamicStates.push_back(VK_DYNAMIC_STATE_VIEWPORT_SHADING_RATE_PALETTE_NV);
+      }
+
       if (m_device->features().extExtendedDynamicState3.extendedDynamicState3DepthClipEnable)
         dynamicStates.push_back(VK_DYNAMIC_STATE_DEPTH_CLIP_ENABLE_EXT);
     }
@@ -395,6 +400,11 @@ namespace dxvk {
 
     // All viewport state is dynamic, so we do not need to initialize this.
     VkPipelineViewportStateCreateInfo vpInfo = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+    VkPipelineViewportShadingRateImageStateCreateInfoNV shadingRateInfo = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_SHADING_RATE_IMAGE_STATE_CREATE_INFO_NV };
+    if (m_device->canUseShadingRateImage()) {
+      shadingRateInfo.viewportCount = 16u;
+      shadingRateInfo.pNext = std::exchange(vpInfo.pNext, &shadingRateInfo);
+    }
 
     // Set up rasterizer state. Depth bias, cull mode and front face are
     // all dynamic. Do not support any polygon modes other than FILL.

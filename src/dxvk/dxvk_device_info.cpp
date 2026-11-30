@@ -83,6 +83,7 @@ namespace dxvk {
     HANDLE_EXT(nvFramebufferMixedSamples);         \
     HANDLE_EXT(nvLowLatency2);                     \
     HANDLE_EXT(nvRawAccessChains);                 \
+    HANDLE_EXT(nvShadingRateImage);                \
     HANDLE_EXT(nvxBinaryImport);                   \
     HANDLE_EXT(nvxImageViewHandle);                \
     HANDLE_EXT(intelDeviceInfo);
@@ -106,7 +107,8 @@ namespace dxvk {
     HANDLE_EXT(khrMaintenance7);                   \
     HANDLE_EXT(khrMaintenance9);                   \
     HANDLE_EXT(khrMaintenance10);                  \
-    HANDLE_EXT(intelDeviceInfo);
+    HANDLE_EXT(intelDeviceInfo);                   \
+    HANDLE_EXT(nvShadingRateImage);
 
 
   DxvkDeviceCapabilities::DxvkDeviceCapabilities(
@@ -124,6 +126,19 @@ namespace dxvk {
 
     initSupportedExtensions(instance, adapter, deviceInfo);
     initSupportedFeatures(instance, adapter, deviceInfo);
+    if (deviceInfo) {
+      auto next = static_cast<const VkBaseInStructure*>(deviceInfo->pNext);
+      while (next) {
+        if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR) {
+          auto rate = reinterpret_cast<const VkPhysicalDeviceFragmentShadingRateFeaturesKHR*>(next);
+          if (rate->pipelineFragmentShadingRate || rate->primitiveFragmentShadingRate || rate->attachmentFragmentShadingRate) {
+            m_featuresSupported.nvShadingRateImage.shadingRateImage = VK_FALSE;
+            m_featuresSupported.nvShadingRateImage.shadingRateCoarseSampleOrder = VK_FALSE;
+          }
+        }
+        next = next->pNext;
+      }
+    }
     initDeviceProperties(instance, adapter, deviceInfo);
 
     const bool queryVideo = enableVideoDecode && !deviceInfo && !safeMode
@@ -1228,6 +1243,7 @@ namespace dxvk {
       ENABLE_EXT_FEATURE(extExtendedDynamicState3, extendedDynamicState3SampleMask, false),
       ENABLE_EXT_FEATURE(extExtendedDynamicState3, extendedDynamicState3LineRasterizationMode, false),
       ENABLE_EXT_FEATURE(extExtendedDynamicState3, extendedDynamicState3SampleLocationsEnable, false),
+      ENABLE_EXT_FEATURE(extExtendedDynamicState3, extendedDynamicState3ShadingRateImageEnable, false),
 
       /* Enables client API features */
       ENABLE_EXT_FEATURE(extFragmentShaderInterlock, fragmentShaderSampleInterlock, false),
@@ -1271,6 +1287,8 @@ namespace dxvk {
 
       /* Sample locations, used to "disable" MSAA rendering */
       ENABLE_EXT(extSampleLocations, false),
+      ENABLE_EXT_FEATURE(nvShadingRateImage, shadingRateImage, false),
+      ENABLE_EXT_FEATURE(nvShadingRateImage, shadingRateCoarseSampleOrder, false),
 
       /* Shader module identifier, used for pipeline lifetime management in 32-bit */
       ENABLE_EXT_FEATURE(extShaderModuleIdentifier, shaderModuleIdentifier, false),
