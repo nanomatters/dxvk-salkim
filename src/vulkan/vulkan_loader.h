@@ -472,6 +472,12 @@ namespace dxvk::vk {
     VULKAN_FN(vkCmdSetSampleLocationsEXT);
     #endif
 
+    #ifdef VK_NV_shading_rate_image
+    VULKAN_FN(vkCmdBindShadingRateImageNV);
+    VULKAN_FN(vkCmdSetViewportShadingRatePaletteNV);
+    VULKAN_FN(vkCmdSetShadingRateImageEnableNV);
+    #endif
+
     #ifdef VK_EXT_shader_module_identifier
     VULKAN_FN(vkGetShaderModuleCreateInfoIdentifierEXT);
     VULKAN_FN(vkGetShaderModuleIdentifierEXT);

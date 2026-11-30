@@ -300,6 +300,16 @@ namespace dxvk {
      */
     bool canUseSampleLocations(VkSampleCountFlags samples) const;
 
+    bool canUseShadingRateImage() const {
+      return m_features.nvShadingRateImage.shadingRateImage
+          && m_features.extExtendedDynamicState3.extendedDynamicState3ShadingRateImageEnable
+          && m_properties.nvShadingRateImage.shadingRateTexelSize.width == 16u
+          && m_properties.nvShadingRateImage.shadingRateTexelSize.height == 16u
+          && m_properties.nvShadingRateImage.shadingRatePaletteSize >= 16u
+          && m_properties.core.properties.limits.maxViewports >= 16u
+          && m_features.core.features.multiViewport;
+    }
+
     /**
      * \brief Checks whether to use mixed sample counts for the pipeline
      *

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include "../dxvk/dxvk_shading_rate.h"
+#include "d3d11_view_vrs.h"
 
 #include "d3d11_blend.h"
 #include "d3d11_buffer.h"
@@ -355,6 +357,11 @@ namespace dxvk {
    * \brief Context state
    */
   struct D3D11ContextState {
+    struct VrsState {
+      Com<D3D11ShadingRateView, false> view;
+      Rc<DxvkImageView> image;
+      DxvkShadingRateState state;
+    } vrs;
     Com<D3D11VertexShader, false>    vs;
     Com<D3D11HullShader, false>      hs;
     Com<D3D11DomainShader, false>    ds;
