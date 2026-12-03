@@ -8,6 +8,7 @@
 
 #include "../dxvk/hud/dxvk_hud_font.h"
 #include "../dxvk/hud/dxvk_hud_info.h"
+#include "../dxvk/hud/dxvk_hud_process.h"
 
 namespace dxvk {
 
@@ -38,6 +39,9 @@ namespace dxvk {
           IDXGIVkSwapChain*       presenter,
     const std::string&            fallbackConfig,
           int32_t                 fpsLowsWindow) {
+    if (hud::isProcessExcluded())
+      return nullptr;
+
     std::string configString = env::getEnvVar("DXVK_HUD");
 
     if (configString.empty())

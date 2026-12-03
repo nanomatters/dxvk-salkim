@@ -1,5 +1,6 @@
 #include "dxvk_hud.h"
 #include "dxvk_hud_info.h"
+#include "dxvk_hud_process.h"
 #include "../dxvk_presenter.h"
 
 namespace dxvk::hud {
@@ -111,6 +112,9 @@ namespace dxvk::hud {
     const Rc<DxvkDevice>&     device,
           ID3DLowLatencyDevice* lowLatencyDevice,
     const Rc<Presenter>&      presenter) {
+    if (isProcessExcluded())
+      return nullptr;
+
     return new Hud(device, lowLatencyDevice, presenter);
   }
   
