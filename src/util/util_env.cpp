@@ -94,15 +94,15 @@ namespace dxvk::env {
 
   std::string getExePath() {
 #if defined(_WIN32)
-    std::vector<WCHAR> exePath;
-    exePath.resize(MAX_PATH + 1);
-
-    DWORD len = ::GetModuleFileNameW(NULL, exePath.data(), MAX_PATH);
-    if (!len || len == MAX_PATH)
-      return "";
-    exePath.resize(len + 1);
-
-    return str::fromws(exePath.data());
+    std::vector<WCHAR> exePath(MAX_PATH);
+    for (;;) {
+      DWORD len = ::GetModuleFileNameW(nullptr, exePath.data(), exePath.size());
+      if (!len)
+        return "";
+      if (len < exePath.size())
+        return str::fromws(exePath.data());
+      exePath.resize(2 * exePath.size());
+    }
 #elif defined(__linux__)
     std::array<char, PATH_MAX> exePath = {};
 
