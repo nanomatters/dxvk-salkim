@@ -192,6 +192,7 @@ namespace dxvk {
       VkOffset2D srcOffset;
       VkExtent2D srcExtent;
       VkOffset2D dstOffset;
+      VkExtent2D dstExtent;
       VkOffset2D cursorOffset;
       VkExtent2D cursorExtent;
       uint32_t   samplerGamma;

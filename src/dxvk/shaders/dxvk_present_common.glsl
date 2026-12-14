@@ -26,6 +26,7 @@ uniform present_info_t {
   ivec2 src_offset;
   ivec2 src_extent;
   ivec2 dst_offset;
+  ivec2 dst_extent;
   ivec2 cursor_offset;
   ivec2 cursor_extent;
   uint sampler_gamma;

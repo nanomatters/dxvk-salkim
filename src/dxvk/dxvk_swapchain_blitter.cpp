@@ -337,6 +337,7 @@ namespace dxvk {
     args.srcOffset = srcRect.offset;
     args.srcExtent = srcRect.extent;
     args.dstOffset = dstRect.offset;
+    args.dstExtent = dstRect.extent;
     args.cursorOffset = m_cursorRect.offset;
     args.cursorExtent = m_cursorRect.extent;
     args.samplerGamma = m_samplerGamma->getDescriptor().samplerIndex;
