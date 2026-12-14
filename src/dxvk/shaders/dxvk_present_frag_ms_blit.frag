@@ -47,6 +47,7 @@ const vec2 sample_positions[] = {
 void main() {
   vec2 coord = vec2(src_offset) + vec2(src_extent) * i_coord;
 
+  ivec2 last = src_offset + src_extent - 1;
   ivec2 cint = ivec2(coord);
   vec2 cfrac = fract(coord) - 0.5f;
 
@@ -58,7 +59,8 @@ void main() {
     vec2 sample_pos = sample_positions[pos_index + i];
 
     ivec2 coffset = ivec2(greaterThan(cfrac - sample_pos, vec2(0.5f)));
-    o_color += input_to_sc_rgb(texelFetch(s_image_ms, cint + coffset, int(i)));
+    ivec2 texel = min(cint + coffset, last);
+    o_color += input_to_sc_rgb(texelFetch(s_image_ms, texel, int(i)));
   }
 
   o_color = composite_image(o_color / float(c_samples));
