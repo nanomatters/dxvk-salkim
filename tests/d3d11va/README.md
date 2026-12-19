@@ -26,6 +26,11 @@ The test creates the device with flags set to zero, as ANGLE does in its
 regular D3D11 path. Pass `--video-support` to create the device with
 `D3D11_CREATE_DEVICE_VIDEO_SUPPORT`.
 
+Pass `--context1` to submit the same frames through
+`ID3D11VideoContext1::SubmitDecoderBuffers1`. The test first submits an
+unsupported encrypted descriptor and checks that the decoder can still
+accept the original unencrypted batch.
+
 Pass `--expect-unsupported` to check that DXVK exposes no H.264 decoder.
 You can combine it with `--video-support` in either order. In normal mode,
 a missing profile is a failure.
@@ -44,6 +49,15 @@ four NV12 hashes after submission and reuses the four slices in the second round
 The fixture is synthetic. Run `python3 generate-fixture.py` to reproduce the
 slice bytes and expected NV12 hashes using x264 and FFmpeg. The P frame
 references the IDR for 15 of its 16 macroblocks.
+
+## Video context
+
+Build `video-context.cpp` with the same MinGW flags and run it without
+arguments. It checks COM identity, legacy and DXGI colour state, shader
+usage and behaviour hints. It reads back cropped and mirrored RGB images
+and checks NV12, P010 and packed AYUV conversions. It checks that the
+enumerator rejects gamut conversion and tone mapping while unchecked
+blits still produce a picture using the input matrix and range.
 
 ## HEVC
 

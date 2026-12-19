@@ -1,12 +1,14 @@
 #pragma once
 
+#include <optional>
+
 #include "d3d11_device.h"
 
 namespace dxvk {
 
   static constexpr uint32_t D3D11_VK_VIDEO_STREAM_COUNT = 8;
 
-  class D3D11VideoProcessorEnumerator : public D3D11DeviceChild<ID3D11VideoProcessorEnumerator> {
+  class D3D11VideoProcessorEnumerator : public D3D11DeviceChild<ID3D11VideoProcessorEnumerator1> {
 
   public:
 
@@ -26,6 +28,13 @@ namespace dxvk {
     HRESULT STDMETHODCALLTYPE CheckVideoProcessorFormat(
             DXGI_FORMAT             Format,
             UINT*                   pFlags);
+
+    HRESULT STDMETHODCALLTYPE CheckVideoProcessorFormatConversion(
+            DXGI_FORMAT             InputFormat,
+            DXGI_COLOR_SPACE_TYPE   InputColorSpace,
+            DXGI_FORMAT             OutputFormat,
+            DXGI_COLOR_SPACE_TYPE   OutputColorSpace,
+            BOOL*                   pSupported);
 
     HRESULT STDMETHODCALLTYPE GetVideoProcessorCaps(
             D3D11_VIDEO_PROCESSOR_CAPS* pCaps);
@@ -57,20 +66,26 @@ namespace dxvk {
     BOOL dstRectEnabled         = FALSE;
     BOOL srcRectEnabled         = FALSE;
     BOOL rotationEnabled        = FALSE;
+    BOOL mirrorEnabled          = FALSE;
+    BOOL mirrorHorizontal       = FALSE;
+    BOOL mirrorVertical         = FALSE;
     RECT dstRect                = RECT();
     RECT srcRect                = RECT();
     D3D11_VIDEO_FRAME_FORMAT frameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
     D3D11_VIDEO_PROCESSOR_ROTATION rotation = D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY;
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE colorSpace = D3D11_VIDEO_PROCESSOR_COLOR_SPACE();
+    std::optional<DXGI_COLOR_SPACE_TYPE> colorSpace1;
   };
 
   struct D3D11VideoProcessorState {
     BOOL outputStereoModeEnabled                       = FALSE;
     BOOL outputBackgroundColorIsYCbCr                  = FALSE;
     BOOL outputTargetRectEnabled                       = FALSE;
+    BOOL outputShaderUsage                             = FALSE;
     RECT outputTargetRect                              = RECT();
     D3D11_VIDEO_COLOR outputBackgroundColor            = D3D11_VIDEO_COLOR();
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE outputColorSpace = D3D11_VIDEO_PROCESSOR_COLOR_SPACE();
+    std::optional<DXGI_COLOR_SPACE_TYPE> outputColorSpace1;
   };
 
   class D3D11VideoProcessor : public D3D11DeviceChild<ID3D11VideoProcessor> {
@@ -131,7 +146,11 @@ namespace dxvk {
     ~D3D11VideoProcessorView();
 
     bool IsYCbCr() const {
-      return m_isYCbCr;
+      return m_views[1] || m_format == DXGI_FORMAT_AYUV || m_format == DXGI_FORMAT_YUY2;
+    }
+
+    DXGI_FORMAT GetFormat() const {
+      return m_format;
     }
 
     /**
@@ -171,7 +190,7 @@ namespace dxvk {
      * For planar formats, this will contain one view per plane.
      * \returns Array of views
      */
-    std::array<Rc<DxvkImageView>, 2> GetViews() const {
+    const std::array<Rc<DxvkImageView>, 2>& GetViews() const {
       return m_views;
     }
 
@@ -193,9 +212,7 @@ namespace dxvk {
     VkImageSubresourceLayers              m_layers = { };
 
     std::array<Rc<DxvkImageView>, 2>      m_views;
-    bool                                  m_isYCbCr = false;
-
-    static bool IsYCbCrFormat(DXGI_FORMAT Format);
+    DXGI_FORMAT                           m_format;
 
   };
 
@@ -275,7 +292,7 @@ namespace dxvk {
 
 
 
-  class D3D11VideoContext : public ID3D11VideoContext {
+  class D3D11VideoContext : public ID3D11VideoContext1 {
 
   public:
 
@@ -646,6 +663,80 @@ namespace dxvk {
       const void*                           pInput,
             D3D11_AUTHENTICATED_CONFIGURE_OUTPUT* pOutput);
 
+    HRESULT STDMETHODCALLTYPE SubmitDecoderBuffers1(
+            ID3D11VideoDecoder*             pDecoder,
+            UINT                            BufferCount,
+      const D3D11_VIDEO_DECODER_BUFFER_DESC1* pBufferDescs);
+
+    HRESULT STDMETHODCALLTYPE GetDataForNewHardwareKey(
+            ID3D11CryptoSession*            pSession,
+            UINT                            InputSize,
+      const void*                           pInput,
+            UINT64*                         pOutput);
+
+    HRESULT STDMETHODCALLTYPE CheckCryptoSessionStatus(
+            ID3D11CryptoSession*            pSession,
+            D3D11_CRYPTO_SESSION_STATUS*    pStatus);
+
+    HRESULT STDMETHODCALLTYPE DecoderEnableDownsampling(
+            ID3D11VideoDecoder*             pDecoder,
+            DXGI_COLOR_SPACE_TYPE           InputColorSpace,
+      const D3D11_VIDEO_SAMPLE_DESC*        pOutputDesc,
+            UINT                            ReferenceFrameCount);
+
+    HRESULT STDMETHODCALLTYPE DecoderUpdateDownsampling(
+            ID3D11VideoDecoder*             pDecoder,
+      const D3D11_VIDEO_SAMPLE_DESC*        pOutputDesc);
+
+    void STDMETHODCALLTYPE VideoProcessorSetOutputColorSpace1(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            DXGI_COLOR_SPACE_TYPE           ColorSpace);
+
+    void STDMETHODCALLTYPE VideoProcessorSetOutputShaderUsage(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            BOOL                            ShaderUsage);
+
+    void STDMETHODCALLTYPE VideoProcessorGetOutputColorSpace1(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            DXGI_COLOR_SPACE_TYPE*          pColorSpace);
+
+    void STDMETHODCALLTYPE VideoProcessorGetOutputShaderUsage(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            BOOL*                           pShaderUsage);
+
+    void STDMETHODCALLTYPE VideoProcessorSetStreamColorSpace1(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            UINT                            StreamIndex,
+            DXGI_COLOR_SPACE_TYPE           ColorSpace);
+
+    void STDMETHODCALLTYPE VideoProcessorSetStreamMirror(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            UINT                            StreamIndex,
+            BOOL                            Enable,
+            BOOL                            FlipHorizontal,
+            BOOL                            FlipVertical);
+
+    void STDMETHODCALLTYPE VideoProcessorGetStreamColorSpace1(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            UINT                            StreamIndex,
+            DXGI_COLOR_SPACE_TYPE*          pColorSpace);
+
+    void STDMETHODCALLTYPE VideoProcessorGetStreamMirror(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            UINT                            StreamIndex,
+            BOOL*                           pEnable,
+            BOOL*                           pFlipHorizontal,
+            BOOL*                           pFlipVertical);
+
+    HRESULT STDMETHODCALLTYPE VideoProcessorGetBehaviorHints(
+            ID3D11VideoProcessor*           pVideoProcessor,
+            UINT                            OutputWidth,
+            UINT                            OutputHeight,
+            DXGI_FORMAT                     OutputFormat,
+            UINT                            StreamCount,
+      const D3D11_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT* pStreams,
+            UINT*                           pBehaviorHints);
+
   private:
 
     enum ExportMode : uint32_t {
@@ -672,7 +763,6 @@ namespace dxvk {
 
     VkExtent2D m_dstExtent      = { 0u, 0u };
     float      m_dstSizeFact[2] = { 1.0f, 1.0f };
-    bool       m_dstIsYCbCr     = false;
     ExportMode m_exportMode     = ExportRGBA;
 
     bool m_resourcesCreated = false;
@@ -685,7 +775,21 @@ namespace dxvk {
             Rc<DxvkImageView>               View,
             Rc<DxvkImageView>               FirstView);
 
+    struct ColorTransform {
+      float matrix[3][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };
+      float yMin = 0.0f;
+      float yMax = 1.0f;
+    };
+
+    bool GetColorTransform(
+      const D3D11VideoProcessorStreamState& stream,
+      const D3D11VideoProcessorState&       output,
+      const D3D11VideoProcessorView&        src,
+      const D3D11VideoProcessorView&        dst,
+            ColorTransform&                 transform);
+
     void BlitStream(
+      const ColorTransform&                 transform,
       const D3D11VideoProcessorStreamState* pStreamState,
       const D3D11_VIDEO_PROCESSOR_STREAM*   pStream);
 

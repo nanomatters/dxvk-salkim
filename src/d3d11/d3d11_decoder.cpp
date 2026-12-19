@@ -332,7 +332,8 @@ namespace dxvk {
         return S_OK;
       }
 
-      HRESULT submitBuffers(const D3D11_VIDEO_DECODER_BUFFER_DESC* buffers, UINT count);
+      template<typename Desc>
+      HRESULT submitBuffers(const Desc* buffers, UINT count);
 
       HRESULT endFrame(PictureParameters& params, std::vector<uint8_t>& bytes,
         Com<D3D11VideoDecoderOutputView>& output) {
@@ -455,6 +456,15 @@ namespace dxvk {
         }
       }
 
+      struct BufferData {
+        const uint8_t* bytes;
+        size_t         size;
+      };
+
+      using BufferBatch = std::array<BufferData, uint32_t(DecoderBuffer::Count)>;
+
+      HRESULT appendFrameData(const BufferBatch& data);
+
       D3D11_VIDEO_DECODER_DESC             m_desc;
       D3D11_VIDEO_DECODER_CONFIG           m_config;
       DxvkVideoProfile                    m_profile;
@@ -470,23 +480,29 @@ namespace dxvk {
     };
 
 
-    HRESULT D3D11VideoDecoder::submitBuffers(const D3D11_VIDEO_DECODER_BUFFER_DESC* buffers, UINT count) {
+    static bool isEncrypted(const D3D11_VIDEO_DECODER_BUFFER_DESC& desc) {
+      return desc.pIV || desc.IVSize || desc.PartialEncryption;
+    }
+
+
+    static bool isEncrypted(const D3D11_VIDEO_DECODER_BUFFER_DESC1& desc) {
+      return desc.pIV || desc.IVSize || desc.pSubSampleMappingBlock || desc.SubSampleMappingCount;
+    }
+
+
+    template<typename Desc>
+    HRESULT D3D11VideoDecoder::submitBuffers(const Desc* buffers, UINT count) {
       if (!m_output || !count || count > m_buffers.size())
         return E_INVALIDARG;
 
-      struct BufferData {
-        const uint8_t* bytes;
-        size_t         size;
-      };
-
-      std::array<BufferData, uint32_t(DecoderBuffer::Count)> data = { };
+      BufferBatch data = { };
 
       for (UINT i = 0; i < count; i++) {
         const auto& desc = buffers[i];
         const auto type = getDecoderBuffer(desc.BufferType);
 
         if (type == DecoderBuffer::Count || desc.DataOffset || !desc.DataSize
-         || desc.pIV || desc.IVSize || desc.PartialEncryption)
+         || isEncrypted(desc))
           return E_INVALIDARG;
 
         const auto idx = uint32_t(type);
@@ -499,6 +515,18 @@ namespace dxvk {
         data[idx] = { storage.bytes.data(), desc.DataSize };
       }
 
+      HRESULT hr = appendFrameData(data);
+      if (SUCCEEDED(hr)) {
+        for (size_t i = 0; i < data.size(); i++) {
+          if (data[i].size)
+            m_buffers[i].state = DecoderBufferStorage::State::Available;
+        }
+      }
+      return hr;
+    }
+
+
+    HRESULT D3D11VideoDecoder::appendFrameData(const BufferBatch& data) {
       const auto picture = data[uint32_t(DecoderBuffer::Picture)];
       const auto matrix = data[uint32_t(DecoderBuffer::Matrix)];
       const auto slices = data[uint32_t(DecoderBuffer::Slice)];
@@ -554,8 +582,6 @@ namespace dxvk {
         }
         if (bitstream.size)
           m_frame.bitstream.insert(m_frame.bitstream.end(), bitstream.bytes, bitstream.bytes + bitstream.size);
-        for (UINT i = 0; i < count; i++)
-          m_buffers[uint32_t(getDecoderBuffer(buffers[i].BufferType))].state = DecoderBufferStorage::State::Available;
         return S_OK;
       }
 
@@ -617,9 +643,6 @@ namespace dxvk {
       }
 
       m_frame.choppedSlice = choppedSlice;
-
-      for (UINT i = 0; i < count; i++)
-        m_buffers[uint32_t(getDecoderBuffer(buffers[i].BufferType))].state = DecoderBufferStorage::State::Available;
 
       return S_OK;
     }
@@ -860,6 +883,19 @@ namespace dxvk {
           ID3D11VideoDecoder*                   decoder,
           UINT                                  count,
     const D3D11_VIDEO_DECODER_BUFFER_DESC*       descs) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    if (!descs || !belongsToDevice(decoder, m_ctx->m_parent))
+      return E_INVALIDARG;
+
+    return static_cast<D3D11VideoDecoder*>(decoder)->submitBuffers(descs, count);
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D11VideoContext::SubmitDecoderBuffers1(
+          ID3D11VideoDecoder*                   decoder,
+          UINT                                  count,
+    const D3D11_VIDEO_DECODER_BUFFER_DESC1*      descs) {
     D3D10DeviceLock lock = m_ctx->LockContext();
 
     if (!descs || !belongsToDevice(decoder, m_ctx->m_parent))

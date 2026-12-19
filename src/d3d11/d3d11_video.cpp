@@ -13,7 +13,7 @@ namespace dxvk {
   D3D11VideoProcessorEnumerator::D3D11VideoProcessorEnumerator(
           D3D11Device*            pDevice,
     const D3D11_VIDEO_PROCESSOR_CONTENT_DESC& Desc)
-  : D3D11DeviceChild<ID3D11VideoProcessorEnumerator>(pDevice),
+  : D3D11DeviceChild<ID3D11VideoProcessorEnumerator1>(pDevice),
     m_desc(Desc), m_destructionNotifier(this) {
 
   }
@@ -29,7 +29,8 @@ namespace dxvk {
           void**                  ppvObject) {
     if (riid == __uuidof(IUnknown)
      || riid == __uuidof(ID3D11DeviceChild)
-     || riid == __uuidof(ID3D11VideoProcessorEnumerator)) {
+     || riid == __uuidof(ID3D11VideoProcessorEnumerator)
+     || riid == __uuidof(ID3D11VideoProcessorEnumerator1)) {
       *ppvObject = ref(this);
       return S_OK;
     }
@@ -55,15 +56,141 @@ namespace dxvk {
   }
 
 
+  enum class VideoFormat { Unsupported, Rgb, Planar, Ayuv };
+
+
+  static VideoFormat GetVideoFormat(DXGI_FORMAT format) {
+    switch (format) {
+      case DXGI_FORMAT_NV12:
+      case DXGI_FORMAT_420_OPAQUE:
+      case DXGI_FORMAT_P010:
+      case DXGI_FORMAT_P016:
+        return VideoFormat::Planar;
+
+      case DXGI_FORMAT_AYUV:
+        return VideoFormat::Ayuv;
+
+      case DXGI_FORMAT_R8G8B8A8_UNORM:
+      case DXGI_FORMAT_B8G8R8A8_UNORM:
+      case DXGI_FORMAT_B8G8R8X8_UNORM:
+      case DXGI_FORMAT_R10G10B10A2_UNORM:
+      case DXGI_FORMAT_R16G16B16A16_UNORM:
+      case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        return VideoFormat::Rgb;
+
+      default:
+        return VideoFormat::Unsupported;
+    }
+  }
+
+
+  struct VideoColorSpace {
+    DXGI_COLOR_SPACE_TYPE space;
+    DXGI_COLOR_SPACE_TYPE rgb;
+    bool studio;
+    float kr, kb;
+
+    bool isYCbCr() const { return kr != 0.0f; }
+  };
+
+
+  static VideoColorSpace DecodeColorSpace(DXGI_COLOR_SPACE_TYPE space) {
+    constexpr auto bt709 = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    constexpr auto bt2020 = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020;
+    constexpr auto pq = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+
+    switch (space) {
+      case DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P709:          return { space, bt709,  true,  0, 0 };
+      case DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P2020:         return { space, bt2020, true,  0, 0 };
+      case DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020:       return { space, pq,     true,  0, 0 };
+      case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709:
+      case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020:
+      case DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:
+      case DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709:            return { space, space,  false, 0, 0 };
+      case DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601:        return { space, bt709,  true,  0.2990f, 0.1140f };
+      case DXGI_COLOR_SPACE_YCBCR_FULL_G22_NONE_P709_X601:
+      case DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601:          return { space, bt709,  false, 0.2990f, 0.1140f };
+      case DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709:        return { space, bt709,  true,  0.2126f, 0.0722f };
+      case DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709:          return { space, bt709,  false, 0.2126f, 0.0722f };
+      case DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020:       return { space, bt2020, true,  0.2627f, 0.0593f };
+      case DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020:         return { space, bt2020, false, 0.2627f, 0.0593f };
+      case DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020:     return { space, pq,     true,  0.2627f, 0.0593f };
+      // No exact RGB match for these chroma locations or HLG. Keep the
+      // original space for passthrough and use the BT.2020 matrix for RGB.
+      case DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_TOPLEFT_P2020:
+      case DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_TOPLEFT_P2020:
+      case DXGI_COLOR_SPACE_YCBCR_STUDIO_GHLG_TOPLEFT_P2020:   return { space, space,  true,  0.2627f, 0.0593f };
+      case DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020:     return { space, space,  false, 0.2627f, 0.0593f };
+      default:                                                 return { space, DXGI_COLOR_SPACE_CUSTOM, false, 0, 0 };
+    }
+  }
+
+
+  enum class VideoConversion { Unsupported, Matrix, Approximate };
+
+
+  static VideoConversion GetVideoConversion(
+          DXGI_FORMAT           srcFormat,
+          DXGI_FORMAT           dstFormat,
+    const VideoColorSpace&      src,
+    const VideoColorSpace&      dst) {
+    auto input = GetVideoFormat(srcFormat);
+    auto output = GetVideoFormat(dstFormat);
+    if (input == VideoFormat::Unsupported || output == VideoFormat::Unsupported
+     || src.rgb == DXGI_COLOR_SPACE_CUSTOM || dst.rgb == DXGI_COLOR_SPACE_CUSTOM
+     || src.isYCbCr() != (input != VideoFormat::Rgb) || dst.isYCbCr() != (output != VideoFormat::Rgb))
+      return VideoConversion::Unsupported;
+
+    // Planar output only supports passing the original planes through.
+    if (output != VideoFormat::Rgb
+     && (output != VideoFormat::Planar || srcFormat != dstFormat || src.space != dst.space))
+      return VideoConversion::Unsupported;
+
+    return src.rgb == dst.rgb ? VideoConversion::Matrix : VideoConversion::Approximate;
+  }
+
+
   HRESULT STDMETHODCALLTYPE D3D11VideoProcessorEnumerator::CheckVideoProcessorFormat(
           DXGI_FORMAT             Format,
           UINT*                   pFlags) {
-    Logger::warn(str::format("D3D11VideoProcessorEnumerator::CheckVideoProcessorFormat: stub, format ", Format));
-
     if (!pFlags)
       return E_INVALIDARG;
 
-    *pFlags = D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT | D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT;
+    *pFlags = 0;
+    auto format = GetVideoFormat(Format);
+    UINT caps = 0;
+    if (format == VideoFormat::Unsupported || FAILED(m_parent->CheckFormatSupport(Format, &caps))
+     || !(caps & D3D11_FORMAT_SUPPORT_TEXTURE2D))
+      return S_OK;
+
+    if (caps & D3D11_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT)
+      *pFlags |= D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT;
+
+    // AYUV requires a swizzled input view which cannot be a render target.
+    if (format != VideoFormat::Ayuv && (caps & D3D11_FORMAT_SUPPORT_VIDEO_PROCESSOR_OUTPUT))
+      *pFlags |= D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT;
+
+    return S_OK;
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D11VideoProcessorEnumerator::CheckVideoProcessorFormatConversion(
+          DXGI_FORMAT             InputFormat,
+          DXGI_COLOR_SPACE_TYPE   InputColorSpace,
+          DXGI_FORMAT             OutputFormat,
+          DXGI_COLOR_SPACE_TYPE   OutputColorSpace,
+          BOOL*                   pSupported) {
+    if (!pSupported)
+      return E_INVALIDARG;
+
+    UINT input, output;
+    CheckVideoProcessorFormat(InputFormat, &input);
+    CheckVideoProcessorFormat(OutputFormat, &output);
+
+    *pSupported = (input & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT)
+               && (output & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT)
+               && GetVideoConversion(InputFormat, OutputFormat, DecodeColorSpace(InputColorSpace),
+                      DecodeColorSpace(OutputColorSpace)) == VideoConversion::Matrix;
     return S_OK;
   }
 
@@ -79,9 +206,11 @@ namespace dxvk {
       return E_INVALIDARG;
 
     *pCaps = {};
+    pCaps->FeatureCaps = D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_MIRROR
+                       | D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_SHADER_USAGE;
     pCaps->RateConversionCapsCount = 1;
-    pCaps->MaxInputStreams = 52;
-    pCaps->MaxStreamStates = 52;
+    pCaps->MaxInputStreams = D3D11_VK_VIDEO_STREAM_COUNT;
+    pCaps->MaxStreamStates = D3D11_VK_VIDEO_STREAM_COUNT;
     return S_OK;
   }
 
@@ -265,25 +394,13 @@ namespace dxvk {
       m_views[i] = (m_shadow ? m_shadow : m_image)->createView(viewInfo);
     }
 
-    m_isYCbCr = IsYCbCrFormat(resourceDesc.Format);
+    m_format = resourceDesc.Format;
   }
 
 
   D3D11VideoProcessorView::~D3D11VideoProcessorView() {
 
   }
-
-
-  bool D3D11VideoProcessorView::IsYCbCrFormat(DXGI_FORMAT Format) {
-    static const std::array<DXGI_FORMAT, 3> s_formats = {{
-      DXGI_FORMAT_NV12,
-      DXGI_FORMAT_YUY2,
-      DXGI_FORMAT_AYUV,
-    }};
-
-    return std::find(s_formats.begin(), s_formats.end(), Format) != s_formats.end();
-  }
-
 
 
   D3D11VideoProcessorInputView::D3D11VideoProcessorInputView(
@@ -560,6 +677,7 @@ namespace dxvk {
 
     auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetState();
     state->outputColorSpace = *pColorSpace;
+    state->outputColorSpace1.reset();
   }
 
 
@@ -642,6 +760,7 @@ namespace dxvk {
       return;
 
     state->colorSpace = *pColorSpace;
+    state->colorSpace1.reset();
   }
 
 
@@ -1143,18 +1262,34 @@ namespace dxvk {
     const D3D11_VIDEO_PROCESSOR_STREAM*   pStreams) {
     D3D10DeviceLock lock = m_ctx->LockContext();
 
-    m_ctx->EmitCs([] (DxvkContext* ctx) {
-      ctx->beginDebugLabel(vk::makeLabel(0x59eaff, "Video blit"));
-    });
+    if (!pVideoProcessor || !pOutputView || StreamCount > D3D11_VK_VIDEO_STREAM_COUNT || (StreamCount && !pStreams))
+      return E_INVALIDARG;
 
     auto videoProcessor = static_cast<D3D11VideoProcessor*>(pVideoProcessor);
 
     auto& outputView = static_cast<D3D11VideoProcessorOutputView*>(pOutputView)->GetCommon();
-    auto views = outputView.GetViews();
+    const auto& views = outputView.GetViews();
 
     bool hasStreamsEnabled = false;
 
-    m_dstIsYCbCr = outputView.IsYCbCr();
+    // Validate all conversions before changing context state or writing any plane.
+    ColorTransform transforms[D3D11_VK_VIDEO_STREAM_COUNT];
+    for (uint32_t i = 0; i < StreamCount; i++) {
+      if (!pStreams[i].Enable)
+        continue;
+
+      auto stream = videoProcessor->GetStreamState(i);
+      if (!stream || !pStreams[i].pInputSurface)
+        return E_INVALIDARG;
+
+      auto& input = static_cast<D3D11VideoProcessorInputView*>(pStreams[i].pInputSurface)->GetCommon();
+      if (!GetColorTransform(*stream, *videoProcessor->GetState(), input, outputView, transforms[i]))
+        return E_NOTIMPL;
+    }
+
+    m_ctx->EmitCs([] (DxvkContext* ctx) {
+      ctx->beginDebugLabel(vk::makeLabel(0x59eaff, "Video blit"));
+    });
 
     for (uint32_t vi = 0; vi < views.size(); vi++) {
       if (!views[vi])
@@ -1167,7 +1302,7 @@ namespace dxvk {
       for (uint32_t i = 0; i < StreamCount; i++) {
         auto streamState = videoProcessor->GetStreamState(i);
 
-        if (!pStreams[i].Enable || !streamState)
+        if (!pStreams[i].Enable)
           continue;
 
         if (!hasStreamsEnabled) {
@@ -1191,7 +1326,7 @@ namespace dxvk {
         else
           m_exportMode = ExportCbCr;
 
-        BlitStream(streamState, &pStreams[i]);
+        BlitStream(transforms[i], streamState, &pStreams[i]);
       }
     }
 
@@ -1296,6 +1431,304 @@ namespace dxvk {
   }
 
 
+  static DXGI_COLOR_SPACE_TYPE GetRgbColorSpace(D3D11_VIDEO_PROCESSOR_COLOR_SPACE space) {
+    return space.RGB_Range ? DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P709
+                           : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+  }
+
+
+  static DXGI_COLOR_SPACE_TYPE GetYCbCrColorSpace(D3D11_VIDEO_PROCESSOR_COLOR_SPACE space) {
+    bool studio = space.Nominal_Range == D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+
+    if (space.YCbCr_Matrix)
+      return studio ? DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709 : DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709;
+    else
+      return studio ? DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601 : DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601;
+  }
+
+
+  // Legacy getters only describe the range and the 601/709 matrix.
+  // Keep the exact DXGI value for blits until the next legacy setter.
+  static D3D11_VIDEO_PROCESSOR_COLOR_SPACE GetLegacyColorSpace(DXGI_COLOR_SPACE_TYPE space) {
+    auto info = DecodeColorSpace(space);
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE result = { };
+
+    if (info.isYCbCr()) {
+      result.YCbCr_Matrix = space == DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709
+                         || space == DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709;
+      result.Nominal_Range = info.studio
+        ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235
+        : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
+    } else {
+      result.RGB_Range = info.studio;
+    }
+
+    return result;
+  }
+
+
+  bool D3D11VideoContext::GetColorTransform(
+    const D3D11VideoProcessorStreamState& stream,
+    const D3D11VideoProcessorState&       output,
+    const D3D11VideoProcessorView&        src,
+    const D3D11VideoProcessorView&        dst,
+          ColorTransform&                 transform) {
+    auto srcFormat = src.GetFormat();
+    auto dstFormat = dst.GetFormat();
+    const bool srcYuv = src.IsYCbCr();
+    const bool dstYuv = dst.IsYCbCr();
+
+    if (!stream.colorSpace1 && !output.outputColorSpace1) {
+      if (srcYuv && !dstYuv)
+        ApplyYCbCrMatrix(transform.matrix, stream.colorSpace.YCbCr_Matrix);
+
+      if (stream.colorSpace.Nominal_Range) {
+        transform.yMin = 16.0f / 255.0f;
+        transform.yMax = 235.0f / 255.0f;
+      }
+      return true;
+    }
+
+    auto in = DecodeColorSpace(stream.colorSpace1.value_or(srcYuv
+      ? GetYCbCrColorSpace(stream.colorSpace) : GetRgbColorSpace(stream.colorSpace)));
+    auto out = DecodeColorSpace(output.outputColorSpace1.value_or(dstYuv
+      ? GetYCbCrColorSpace(output.outputColorSpace) : GetRgbColorSpace(output.outputColorSpace)));
+
+    switch (GetVideoConversion(srcFormat, dstFormat, in, out)) {
+      case VideoConversion::Unsupported:
+        return false;
+
+      case VideoConversion::Approximate: {
+        // Applications written against the legacy context may submit a blit
+        // without checking conversion support. Preserve the source matrix
+        // and range without claiming gamut conversion or tone mapping.
+        static std::atomic_flag warned = ATOMIC_FLAG_INIT;
+        if (!warned.test_and_set(std::memory_order_relaxed))
+          Logger::warn("D3D11: Using matrix and range conversion only for unsupported video colour spaces.");
+        break;
+      }
+
+      case VideoConversion::Matrix:
+        if (dstYuv || (in.space == out.space && !in.studio))
+          return true;
+        break;
+    }
+
+    auto& m = transform.matrix;
+    if (srcYuv) {
+      // The shader fetches Cr, Y, Cb in that order. P010 and P016 use
+      // 16-bit UNORM plane views, with six padding bits for P010.
+      bool p010 = srcFormat == DXGI_FORMAT_P010;
+      bool wide = p010 || srcFormat == DXGI_FORMAT_P016;
+      float unit = wide ? 256.0f / 65535.0f : 1.0f / 255.0f;
+      float scale = in.studio ? 1.0f / (224.0f * unit) : (p010 ? 65535.0f / 65472.0f : 1.0f);
+      transform.yMin = in.studio ? 16.0f * unit : 0.0f;
+      transform.yMax = in.studio ? 235.0f * unit : 1.0f / scale;
+
+      float kg = 1.0f - in.kr - in.kb;
+      m[0][0] = 2.0f * (1.0f - in.kr) * scale;
+      m[2][2] = 2.0f * (1.0f - in.kb) * scale;
+      m[1][0] = -in.kr * m[0][0] / kg;
+      m[1][2] = -in.kb * m[2][2] / kg;
+      for (auto& row : m) {
+        row[1] = 1.0f;
+        row[3] = -128.0f * unit * (row[0] + row[2]);
+      }
+
+      // The AYUV view swizzles packed bytes to Cr, Y, Cb, A. Only planar
+      // samples have their luma normalized separately in the shader.
+      if (srcFormat == DXGI_FORMAT_AYUV && in.studio) {
+        for (auto& row : m) {
+          row[1] = 255.0f / 219.0f;
+          row[3] -= 16.0f / 219.0f;
+        }
+      }
+    } else if (in.studio) {
+      float unit = srcFormat == DXGI_FORMAT_R10G10B10A2_UNORM ? 4.0f / 1023.0f : 1.0f / 255.0f;
+      for (uint32_t i = 0; i < 3; i++) {
+        m[i][i] = 1.0f / (219.0f * unit);
+        m[i][3] = -16.0f / 219.0f;
+      }
+    }
+
+    if (out.studio) {
+      float unit = dstFormat == DXGI_FORMAT_R10G10B10A2_UNORM ? 4.0f / 1023.0f : 1.0f / 255.0f;
+      for (auto& row : m) {
+        for (auto& value : row)
+          value *= 219.0f * unit;
+        row[3] += 16.0f * unit;
+      }
+    }
+
+    return true;
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D11VideoContext::GetDataForNewHardwareKey(
+          ID3D11CryptoSession*            pSession,
+          UINT                            InputSize,
+    const void*                           pInput,
+          UINT64*                         pOutput) {
+    return E_NOTIMPL;
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D11VideoContext::CheckCryptoSessionStatus(
+          ID3D11CryptoSession*            pSession,
+          D3D11_CRYPTO_SESSION_STATUS*    pStatus) {
+    return E_NOTIMPL;
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D11VideoContext::DecoderEnableDownsampling(
+          ID3D11VideoDecoder*             pDecoder,
+          DXGI_COLOR_SPACE_TYPE           InputColorSpace,
+    const D3D11_VIDEO_SAMPLE_DESC*        pOutputDesc,
+          UINT                            ReferenceFrameCount) {
+    return E_NOTIMPL;
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D11VideoContext::DecoderUpdateDownsampling(
+          ID3D11VideoDecoder*             pDecoder,
+    const D3D11_VIDEO_SAMPLE_DESC*        pOutputDesc) {
+    return E_NOTIMPL;
+  }
+
+
+  void STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorSetOutputColorSpace1(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          DXGI_COLOR_SPACE_TYPE           ColorSpace) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetState();
+    state->outputColorSpace = GetLegacyColorSpace(ColorSpace);
+    state->outputColorSpace1 = ColorSpace;
+  }
+
+
+  void STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorSetOutputShaderUsage(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          BOOL                            ShaderUsage) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetState();
+    state->outputShaderUsage = ShaderUsage;
+  }
+
+
+  void STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorGetOutputColorSpace1(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          DXGI_COLOR_SPACE_TYPE*          pColorSpace) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetState();
+
+    if (pColorSpace)
+      *pColorSpace = state->outputColorSpace1.value_or(GetRgbColorSpace(state->outputColorSpace));
+  }
+
+
+  void STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorGetOutputShaderUsage(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          BOOL*                           pShaderUsage) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetState();
+
+    if (pShaderUsage)
+      *pShaderUsage = state->outputShaderUsage;
+  }
+
+
+  void STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorSetStreamColorSpace1(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          UINT                            StreamIndex,
+          DXGI_COLOR_SPACE_TYPE           ColorSpace) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetStreamState(StreamIndex);
+
+    if (!state)
+      return;
+
+    state->colorSpace = GetLegacyColorSpace(ColorSpace);
+    state->colorSpace1 = ColorSpace;
+  }
+
+
+  void STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorSetStreamMirror(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          UINT                            StreamIndex,
+          BOOL                            Enable,
+          BOOL                            FlipHorizontal,
+          BOOL                            FlipVertical) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetStreamState(StreamIndex);
+
+    if (!state)
+      return;
+
+    state->mirrorEnabled = Enable;
+    state->mirrorHorizontal = FlipHorizontal;
+    state->mirrorVertical = FlipVertical;
+  }
+
+
+  void STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorGetStreamColorSpace1(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          UINT                            StreamIndex,
+          DXGI_COLOR_SPACE_TYPE*          pColorSpace) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetStreamState(StreamIndex);
+
+    if (state && pColorSpace)
+      *pColorSpace = state->colorSpace1.value_or(GetYCbCrColorSpace(state->colorSpace));
+  }
+
+
+  void STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorGetStreamMirror(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          UINT                            StreamIndex,
+          BOOL*                           pEnable,
+          BOOL*                           pFlipHorizontal,
+          BOOL*                           pFlipVertical) {
+    D3D10DeviceLock lock = m_ctx->LockContext();
+
+    auto state = static_cast<D3D11VideoProcessor*>(pVideoProcessor)->GetStreamState(StreamIndex);
+
+    if (!state)
+      return;
+
+    if (pEnable)
+      *pEnable = state->mirrorEnabled;
+
+    if (pFlipHorizontal)
+      *pFlipHorizontal = state->mirrorHorizontal;
+
+    if (pFlipVertical)
+      *pFlipVertical = state->mirrorVertical;
+  }
+
+
+  HRESULT STDMETHODCALLTYPE D3D11VideoContext::VideoProcessorGetBehaviorHints(
+          ID3D11VideoProcessor*           pVideoProcessor,
+          UINT                            OutputWidth,
+          UINT                            OutputHeight,
+          DXGI_FORMAT                     OutputFormat,
+          UINT                            StreamCount,
+    const D3D11_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT* pStreams,
+          UINT*                           pBehaviorHints) {
+    if (!pVideoProcessor || !pBehaviorHints || StreamCount > D3D11_VK_VIDEO_STREAM_COUNT || (StreamCount && !pStreams))
+      return E_INVALIDARG;
+
+    *pBehaviorHints = 0u;
+    return S_OK;
+  }
+
+
   void D3D11VideoContext::ApplyColorMatrix(float pDst[3][4], const float pSrc[3][4]) {
     float result[3][4];
 
@@ -1371,6 +1804,7 @@ namespace dxvk {
 
 
   void D3D11VideoContext::BlitStream(
+    const ColorTransform&                 transform,
     const D3D11VideoProcessorStreamState* pStreamState,
     const D3D11_VIDEO_PROCESSOR_STREAM*   pStream) {
     CreateResources();
@@ -1392,8 +1826,7 @@ namespace dxvk {
       cStreamState  = *pStreamState,
       cImage        = view.GetImage(),
       cViews        = view.GetViews(),
-      cSrcIsYCbCr   = view.IsYCbCr(),
-      cDstIsYCbCr   = m_dstIsYCbCr,
+      cTransform    = transform,
       cDstExtent    = m_dstExtent,
       cDstSizeFactX = m_dstSizeFact[0],
       cDstSizeFactY = m_dstSizeFact[1],
@@ -1442,25 +1875,28 @@ namespace dxvk {
       }
 
       UboData uboData = { };
-      uboData.colorMatrix[0][0] = 1.0f;
-      uboData.colorMatrix[1][1] = 1.0f;
-      uboData.colorMatrix[2][2] = 1.0f;
+      memcpy(uboData.colorMatrix, cTransform.matrix, sizeof(uboData.colorMatrix));
       uboData.coordMatrix[0][0] = float(srcRect.extent.width) / float(viewExtent.width);
       uboData.coordMatrix[1][1] = float(srcRect.extent.height) / float(viewExtent.height);
       uboData.coordMatrix[2][0] = float(srcRect.offset.x) / float(viewExtent.width);
       uboData.coordMatrix[2][1] = float(srcRect.offset.y) / float(viewExtent.height);
       uboData.srcRect = srcRect;
-      uboData.yMin = 0.0f;
-      uboData.yMax = 1.0f;
+      uboData.yMin = cTransform.yMin;
+      uboData.yMax = cTransform.yMax;
       uboData.isPlanar = cViews[1] != nullptr;
       uboData.exportMode = cExportMode;
 
-      if (cSrcIsYCbCr && !cDstIsYCbCr)
-        ApplyYCbCrMatrix(uboData.colorMatrix, cStreamState.colorSpace.YCbCr_Matrix);
+      // Mirror within the cropped source rectangle before sampling.
+      if (cStreamState.mirrorEnabled) {
+        if (cStreamState.mirrorHorizontal) {
+          uboData.coordMatrix[2][0] += uboData.coordMatrix[0][0];
+          uboData.coordMatrix[0][0] *= -1.0f;
+        }
 
-      if (cStreamState.colorSpace.Nominal_Range) {
-        uboData.yMin = 0.0627451f;
-        uboData.yMax = 0.9215686f;
+        if (cStreamState.mirrorVertical) {
+          uboData.coordMatrix[2][1] += uboData.coordMatrix[1][1];
+          uboData.coordMatrix[1][1] *= -1.0f;
+        }
       }
 
       Rc<DxvkResourceAllocation> uboSlice = m_ubo->allocateStorage();
