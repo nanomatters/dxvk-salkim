@@ -58,7 +58,8 @@ namespace dxvk {
       return S_OK;
     }
 
-    if (riid == __uuidof(ID3D11VideoContext)) {
+    if (riid == __uuidof(ID3D11VideoContext)
+     || riid == __uuidof(ID3D11VideoContext1)) {
       *ppvObject = ref(&m_videoContext);
       return S_OK;
     }

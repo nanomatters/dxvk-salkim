@@ -1,5 +1,5 @@
 #include <initguid.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxva.h>
 #include <wrl/client.h>
 
@@ -112,9 +112,14 @@ static void decode(
         ID3D11DeviceContext*           context,
         ID3D11VideoDevice*              videoDevice,
         bool                           recoverMissingReference,
-        bool                           growDpb) {
+        bool                           growDpb,
+        bool                           useContext1) {
   ComPtr<ID3D11VideoContext> videoContext;
   check(context->QueryInterface(IID_PPV_ARGS(&videoContext)), "Query ID3D11VideoContext");
+
+  ComPtr<ID3D11VideoContext1> context1;
+  if (useContext1)
+    check(videoContext.As(&context1), "Query ID3D11VideoContext1");
 
   const D3D11_VIDEO_DECODER_DESC desc = {
     DXVA_ModeH264_VLD_NoFGT, fixtureWidth, fixtureHeight, DXGI_FORMAT_NV12
@@ -194,8 +199,27 @@ static void decode(
                    frame.data, frame.size),
     };
 
-    check(videoContext->SubmitDecoderBuffers(decoder.Get(), std::size(buffers), buffers),
-          "SubmitDecoderBuffers");
+    if (context1) {
+      D3D11_VIDEO_DECODER_BUFFER_DESC1 descs[std::size(buffers)] = { };
+      for (UINT i = 0; i < std::size(buffers); i++) {
+        descs[i].BufferType = buffers[i].BufferType;
+        descs[i].DataSize = buffers[i].DataSize;
+      }
+
+      // Reject encrypted inputs without consuming any of the released buffers.
+      D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK mapping = { };
+      descs[0].pSubSampleMappingBlock = &mapping;
+      descs[0].SubSampleMappingCount = 1;
+      if (context1->SubmitDecoderBuffers1(decoder.Get(), std::size(descs), descs) != E_INVALIDARG)
+        throw std::runtime_error("Unexpected encrypted buffer result");
+      descs[0].pSubSampleMappingBlock = nullptr;
+      descs[0].SubSampleMappingCount = 0;
+      check(context1->SubmitDecoderBuffers1(decoder.Get(), std::size(descs), descs),
+            "SubmitDecoderBuffers1");
+    } else {
+      check(videoContext->SubmitDecoderBuffers(decoder.Get(), std::size(buffers), buffers),
+            "SubmitDecoderBuffers");
+    }
     check(videoContext->DecoderEndFrame(decoder.Get()), "DecoderEndFrame");
   };
 
@@ -259,6 +283,7 @@ int main(int argc, char** argv) {
   bool expectUnsupported = false;
   bool recoverMissingReference = false;
   bool growDpb = false;
+  bool useContext1 = false;
 
   for (int i = 1; i < argc; i++) {
     if (!std::strcmp(argv[i], "--video-support")) {
@@ -267,10 +292,12 @@ int main(int argc, char** argv) {
       expectUnsupported = true;
     } else if (!std::strcmp(argv[i], "--recover-missing-reference")) {
       recoverMissingReference = true;
+    } else if (!std::strcmp(argv[i], "--context1")) {
+      useContext1 = true;
     } else if (!std::strcmp(argv[i], "--grow-dpb")) {
       growDpb = true;
     } else {
-      std::fputs("Usage: h264.exe [--video-support] [--expect-unsupported | --recover-missing-reference | --grow-dpb]\n",
+      std::fputs("Usage: h264.exe [--context1] [--video-support] [--expect-unsupported | --recover-missing-reference | --grow-dpb]\n",
         stderr);
       return 2;
     }
@@ -300,7 +327,7 @@ int main(int argc, char** argv) {
     } else {
       if (!supported)
         throw std::runtime_error("H.264 decoder profile is unavailable");
-      decode(device.Get(), context.Get(), videoDevice.Get(), recoverMissingReference, growDpb);
+      decode(device.Get(), context.Get(), videoDevice.Get(), recoverMissingReference, growDpb, useContext1);
     }
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
