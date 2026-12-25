@@ -7839,9 +7839,26 @@ namespace dxvk {
   
   
   void DxvkContext::updateVertexBufferBindings() {
+    bool oldDynamicStrides = m_flags.test(DxvkContextFlag::GpDynamicVertexStrides);
+    uint32_t first = 0;
+    uint32_t end = m_state.gp.state.il.bindingCount();
+
+    // Trim unchanged slots in Vulkan binding order, keeping a single bind call.
+    if (end > 1 && oldDynamicStrides && !m_flags.test(DxvkContextFlag::GpDirtyVertexBuffers)) {
+      auto dirty = [this] (uint32_t i) {
+        return m_state.vi.dirtyBindings & (1u << m_state.gp.state.ilBindings[i].binding());
+      };
+
+      while (first < end && !dirty(first))
+        first++;
+      while (first < end && !dirty(end - 1))
+        end--;
+    }
+
+    m_state.vi.dirtyBindings = 0;
     m_flags.clr(DxvkContextFlag::GpDirtyVertexBuffers);
 
-    if (unlikely(!m_state.gp.state.il.bindingCount()))
+    if (unlikely(first == end))
       return;
     
     std::array<VkBuffer,     MaxNumVertexBindings> buffers;
@@ -7849,34 +7866,31 @@ namespace dxvk {
     std::array<VkDeviceSize, MaxNumVertexBindings> lengths;
     std::array<VkDeviceSize, MaxNumVertexBindings> strides;
     
-    bool oldDynamicStrides = m_flags.test(DxvkContextFlag::GpDynamicVertexStrides);
     bool newDynamicStrides = true;
 
     // Set buffer handles and offsets for active bindings
-    for (uint32_t i = 0; i < m_state.gp.state.il.bindingCount(); i++) {
+    for (uint32_t i = first; i < end; i++) {
       uint32_t binding = m_state.gp.state.ilBindings[i].binding();
       
-      if (likely(m_state.vi.vertexBuffers[binding].length())) {
-        auto vbo = m_state.vi.vertexBuffers[binding].getSliceInfo();
+      const auto& slice = m_state.vi.vertexBuffers[binding];
+      if (likely(slice.length())) {
+        auto vbo = slice.getSliceInfo();
+        uint32_t stride = m_state.vi.vertexStrides[binding];
         
         buffers[i] = vbo.buffer;
         offsets[i] = vbo.offset;
         lengths[i] = vbo.size;
-        strides[i] = m_state.vi.vertexStrides[binding];
+        strides[i] = stride;
 
-        if (strides[i]) {
-          // Dynamic strides are only allowed if the stride is not smaller
-          // than highest attribute offset + format size for given binding
-          newDynamicStrides &= strides[i] >= m_state.vi.vertexExtents[i];
-        }
+        newDynamicStrides &= !stride || stride >= m_state.vi.vertexExtents[i];
 
         if (m_flags.test(DxvkContextFlag::GpRenderPassUnsynchronized)
-         || m_state.vi.vertexBuffers[binding].buffer()->hasGfxStores()) {
-          accessBuffer(DxvkCmdBuffer::ExecBuffer, m_state.vi.vertexBuffers[binding],
+         || slice.buffer()->hasGfxStores()) {
+          accessBuffer(DxvkCmdBuffer::ExecBuffer, slice,
             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, DxvkAccessOp::None);
         }
 
-        m_cmd->track(m_state.vi.vertexBuffers[binding].buffer(), DxvkAccess::Read);
+        m_cmd->track(slice.buffer(), DxvkAccess::Read);
       } else {
         buffers[i] = VK_NULL_HANDLE;
         offsets[i] = 0;
@@ -7892,7 +7906,9 @@ namespace dxvk {
       m_flags.clr(DxvkContextFlag::GpDynamicVertexStrides);
 
       for (uint32_t i = 0; i < m_state.gp.state.il.bindingCount(); i++) {
-        uint32_t stride = newDynamicStrides ? 0 : strides[i];
+        uint32_t binding = m_state.gp.state.ilBindings[i].binding();
+        uint32_t stride = !newDynamicStrides && m_state.vi.vertexBuffers[binding].length()
+          ? m_state.vi.vertexStrides[binding] : 0u;
 
         if (m_state.gp.state.ilBindings[i].stride() != stride) {
           m_state.gp.state.ilBindings[i].setStride(stride);
@@ -7904,11 +7920,9 @@ namespace dxvk {
         m_flags.set(DxvkContextFlag::GpDynamicVertexStrides);
     }
 
-    // Vertex bindigs get remapped when compiling the
-    // pipeline, so this actually does the right thing
-    m_cmd->cmdBindVertexBuffers(0, m_state.gp.state.il.bindingCount(),
-      buffers.data(), offsets.data(), lengths.data(),
-      newDynamicStrides ? strides.data() : nullptr);
+    m_cmd->cmdBindVertexBuffers(first, end - first,
+      buffers.data() + first, offsets.data() + first, lengths.data() + first,
+      newDynamicStrides ? strides.data() + first : nullptr);
   }
   
   
@@ -8411,7 +8425,7 @@ namespace dxvk {
     if (m_flags.test(DxvkContextFlag::GpDirtyIndexBuffer) && Indexed)
       this->updateIndexBufferBinding();
     
-    if (m_flags.test(DxvkContextFlag::GpDirtyVertexBuffers))
+    if (m_state.vi.dirtyBindings || m_flags.test(DxvkContextFlag::GpDirtyVertexBuffers))
       this->updateVertexBufferBindings();
     
     if (m_flags.test(DxvkContextFlag::GpDirtySpecConstants))
@@ -8732,7 +8746,7 @@ namespace dxvk {
     }
 
     if (m_execBarriers.hasTargetAccess(VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT)
-     && m_flags.test(DxvkContextFlag::GpDirtyVertexBuffers)) {
+     && (m_state.vi.dirtyBindings || m_flags.test(DxvkContextFlag::GpDirtyVertexBuffers))) {
       uint32_t bindingCount = m_state.gp.state.il.bindingCount();
 
       for (uint32_t i = 0; i < bindingCount; i++) {

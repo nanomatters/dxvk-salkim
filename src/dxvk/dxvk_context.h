@@ -345,7 +345,7 @@ namespace dxvk {
             uint32_t              stride) {
       m_state.vi.vertexBuffers[binding] = std::move(buffer);
       m_state.vi.vertexStrides[binding] = stride;
-      m_flags.set(DxvkContextFlag::GpDirtyVertexBuffers);
+      m_state.vi.dirtyBindings |= 1u << binding;
     }
 
     /**
@@ -364,7 +364,7 @@ namespace dxvk {
             uint32_t              stride) {
       m_state.vi.vertexBuffers[binding].setRange(offset, length);
       m_state.vi.vertexStrides[binding] = stride;
-      m_flags.set(DxvkContextFlag::GpDirtyVertexBuffers);
+      m_state.vi.dirtyBindings |= 1u << binding;
     }
 
     /**
