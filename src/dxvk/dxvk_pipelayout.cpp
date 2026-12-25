@@ -786,7 +786,7 @@ namespace dxvk {
           appendDescriptors(layout.setDescriptors[set], binding, dstMapping);
 
           if (binding.isUniformBuffer())
-            appendDescriptors(layout.setUniformBuffers[set], binding, dstMapping);
+            layout.uniformBufferCounts[set] += binding.getDescriptorCount();
           else
             appendDescriptors(layout.setResources[set], binding, dstMapping);
         } else {
@@ -868,6 +868,11 @@ namespace dxvk {
             for (auto stageIndex : bit::BitMask(uint32_t(binding.getStageMask())))
               appendDescriptors(m_readOnlyResources[stageIndex], binding, srcMapping);
           }
+        }
+
+        if (binding.isUniformBuffer()) {
+          for (uint32_t j = 0; j < binding.getDescriptorCount(); j++)
+            m_uniformBufferSlots.push_back(uint16_t(binding.getArrayElement(j).getResourceIndex()));
         }
 
         m_nonemptyStageMask |= binding.getStageMask();

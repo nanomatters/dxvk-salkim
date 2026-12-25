@@ -1946,17 +1946,19 @@ namespace dxvk {
     }
 
     /**
-     * \brief Queries all uniform buffers in a given set
-     *
-     * Includes all uniform buffer resources, i.e. resources that are only
-     * bound via a buffer range and do not use views, and use the uniform
-     * or storage buffer descriptor type.
-     * \param [in] type Pipeline layout type
-     * \param [in] set Set index
-     * \returns List of all uniform buffer bindings in the set
+     * \brief Counts uniform buffer descriptors in a given set
      */
-    DxvkPipelineBindingRange getUniformBuffersInSet(DxvkPipelineLayoutType type, uint32_t set) const {
-      return makeBindingRange(m_layouts[uint32_t(type)].setUniformBuffers[set]);
+    uint32_t getUniformBufferCountInSet(DxvkPipelineLayoutType type, uint32_t set) const {
+      return m_layouts[uint32_t(type)].uniformBufferCounts[set];
+    }
+
+    /**
+     * \brief Uniform buffer slots used by the pipeline
+     *
+     * Includes buffers bound via push data.
+     */
+    const auto& getUniformBufferSlots() const {
+      return m_uniformBufferSlots;
     }
 
     /**
@@ -2044,7 +2046,7 @@ namespace dxvk {
     struct PerLayoutInfo {
       std::array<BindingList, MaxSets>  setDescriptors       = { };
       std::array<BindingList, MaxSets>  setResources         = { };
-      std::array<BindingList, MaxSets>  setUniformBuffers    = { };
+      std::array<uint32_t, MaxSets>     uniformBufferCounts  = { };
 
       std::array<uint32_t, MaxSets>     setStateMasks = { };
 
@@ -2066,6 +2068,8 @@ namespace dxvk {
 
     DxvkGlobalPipelineBarrier m_barrier = { };
     uint32_t                  m_descriptorCount = 0u;
+
+    small_vector<uint16_t, 16u> m_uniformBufferSlots;
 
     std::array<PerLayoutInfo, 2u> m_layouts = { };
 

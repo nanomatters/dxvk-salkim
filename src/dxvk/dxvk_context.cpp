@@ -1352,9 +1352,9 @@ namespace dxvk {
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
 
-    // Fast early-out for plain uniform buffers, very common
     if (likely(usage == VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) {
-      m_descriptorState.dirtyBuffers(buffer->getShaderStages());
+      if (isUniformBufferUsed(buffer.ptr()))
+        m_descriptorState.dirtyBuffers(buffer->getShaderStages());
       return;
     }
 
@@ -7081,6 +7081,27 @@ namespace dxvk {
   }
 
 
+  bool DxvkContext::isUniformBufferUsed(const DxvkBuffer* buffer) const {
+    // Switching pipelines dirties all bindings, so only the active layout matters.
+    auto gp = m_state.gp.pipeline;
+    auto cp = m_state.cp.pipeline;
+
+    if (!gp && !cp)
+      return false;
+
+    auto layout = gp ? gp->getLayout() : cp->getLayout();
+
+    for (auto slot : layout->getUniformBufferSlots()) {
+      const auto& slice = m_uniformBuffers[slot];
+
+      if (slice.buffer() == buffer && slice.length())
+        return true;
+    }
+
+    return false;
+  }
+
+
   template<VkPipelineBindPoint BindPoint, bool AlwaysTrack>
   bool DxvkContext::updateResourceBindings(const DxvkPipelineBindings* layout) {
     if (m_features.test(DxvkContextFeature::DescriptorHeap)) {
@@ -7413,7 +7434,7 @@ namespace dxvk {
 
       // Allocate descriptor update entry to write descriptor pointers to
       auto e = m_descriptorWorker.allocEntry(setLayout, setStorage.mapPtr, range.bindingCount,
-        layout->getUniformBuffersInSet(pipelineLayoutType, setIndex).bindingCount);
+        layout->getUniformBufferCountInSet(pipelineLayoutType, setIndex));
 
       size_t bufferCount = 0u;
 
