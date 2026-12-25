@@ -1353,8 +1353,7 @@ namespace dxvk {
         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
 
     if (likely(usage == VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) {
-      if (isUniformBufferUsed(buffer.ptr()))
-        m_descriptorState.dirtyBuffers(buffer->getShaderStages());
+      m_descriptorState.dirtyBuffers(getUniformBufferStages(buffer.ptr()));
       return;
     }
 
@@ -7081,24 +7080,29 @@ namespace dxvk {
   }
 
 
-  bool DxvkContext::isUniformBufferUsed(const DxvkBuffer* buffer) const {
+  VkShaderStageFlags DxvkContext::getUniformBufferStages(const DxvkBuffer* buffer) const {
     // Switching pipelines dirties all bindings, so only the active layout matters.
     auto gp = m_state.gp.pipeline;
     auto cp = m_state.cp.pipeline;
 
     if (!gp && !cp)
-      return false;
+      return 0u;
 
     auto layout = gp ? gp->getLayout() : cp->getLayout();
+    VkShaderStageFlags stages = 0u;
 
     for (auto slot : layout->getUniformBufferSlots()) {
-      const auto& slice = m_uniformBuffers[slot];
+      const auto& slice = m_uniformBuffers[slot.index];
 
-      if (slice.buffer() == buffer && slice.length())
-        return true;
+      if (slice.buffer() == buffer && slice.length()) {
+        stages |= slot.stages;
+
+        if (stages == layout->getNonemptyStageMask())
+          break;
+      }
     }
 
-    return false;
+    return stages;
   }
 
 

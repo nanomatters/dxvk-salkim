@@ -2069,7 +2069,12 @@ namespace dxvk {
     DxvkGlobalPipelineBarrier m_barrier = { };
     uint32_t                  m_descriptorCount = 0u;
 
-    small_vector<uint16_t, 16u> m_uniformBufferSlots;
+    struct UniformBufferSlot {
+      uint16_t index;
+      uint16_t stages;
+    };
+
+    small_vector<UniformBufferSlot, 16u> m_uniformBufferSlots;
 
     std::array<PerLayoutInfo, 2u> m_layouts = { };
 

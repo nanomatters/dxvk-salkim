@@ -871,8 +871,10 @@ namespace dxvk {
         }
 
         if (binding.isUniformBuffer()) {
-          for (uint32_t j = 0; j < binding.getDescriptorCount(); j++)
-            m_uniformBufferSlots.push_back(uint16_t(binding.getArrayElement(j).getResourceIndex()));
+          for (uint32_t j = 0; j < binding.getDescriptorCount(); j++) {
+            auto slot = binding.getArrayElement(j).getResourceIndex();
+            m_uniformBufferSlots.push_back(UniformBufferSlot { uint16_t(slot), uint16_t(binding.getStageMask()) });
+          }
         }
 
         m_nonemptyStageMask |= binding.getStageMask();

@@ -1727,7 +1727,7 @@ namespace dxvk {
     template<VkPipelineBindPoint BindPoint>
     void updateSpecConstants();
 
-    bool isUniformBufferUsed(const DxvkBuffer* buffer) const;
+    VkShaderStageFlags getUniformBufferStages(const DxvkBuffer* buffer) const;
 
     void invalidateState();
 
