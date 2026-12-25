@@ -60,6 +60,22 @@ namespace dxvk {
     Rc<DxvkImageView> GetImageView() const {
       return m_imageView;
     }
+
+    struct ImageClearRegion {
+      VkOffset3D offset;
+      VkExtent3D extent;
+    };
+
+    ImageClearRegion GetImageClearRegion() const {
+      ImageClearRegion region = { { 0, 0, 0 }, m_imageView->mipLevelExtent(0) };
+
+      if (m_desc.ViewDimension == D3D11_UAV_DIMENSION_TEXTURE3D) {
+        region.offset.z = int32_t(m_desc.Texture3D.FirstWSlice);
+        region.extent.depth = m_desc.Texture3D.WSize;
+      }
+
+      return region;
+    }
     
     Rc<DxvkBufferView> GetCounterView() const {
       return m_counterView;

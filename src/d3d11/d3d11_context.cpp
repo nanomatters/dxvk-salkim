@@ -597,6 +597,7 @@ namespace dxvk {
       EmitCs([
         cClearValue = clearValue,
         cDstView    = imageView,
+        cRegion     = uav->GetImageClearRegion(),
         cDstFormat  = isZeroClearValue ? uavFormat : rawFormat
       ] (DxvkContext* ctx) {
         // Ensure that we can write to the image with the given format
@@ -620,9 +621,7 @@ namespace dxvk {
           view = cDstView->image()->createView(key);
         }
 
-        ctx->clearImageView(view,
-          VkOffset3D { 0, 0, 0 },
-          cDstView->mipLevelExtent(0),
+        ctx->clearImageView(view, cRegion.offset, cRegion.extent,
           VK_IMAGE_ASPECT_COLOR_BIT,
           cClearValue);
       });
@@ -672,11 +671,10 @@ namespace dxvk {
     } else {
       EmitCs([
         cClearValue = clearValue,
-        cDstView    = std::move(imgView)
+        cDstView    = std::move(imgView),
+        cRegion     = uav->GetImageClearRegion()
       ] (DxvkContext* ctx) {
-        ctx->clearImageView(cDstView,
-          VkOffset3D { 0, 0, 0 },
-          cDstView->mipLevelExtent(0),
+        ctx->clearImageView(cDstView, cRegion.offset, cRegion.extent,
           VK_IMAGE_ASPECT_COLOR_BIT,
           cClearValue);
       });

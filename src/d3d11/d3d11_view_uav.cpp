@@ -100,8 +100,7 @@ namespace dxvk {
           break;
           
         case D3D11_UAV_DIMENSION_TEXTURE3D:
-          // FIXME we actually have to map this to a
-          // 2D array view in order to support W slices
+          // Shader accesses still need a sliced view. Clears handle W slices explicitly.
           viewInfo.viewType   = VK_IMAGE_VIEW_TYPE_3D;
           viewInfo.mipIndex   = pDesc->Texture3D.MipSlice;
           viewInfo.mipCount   = 1;
@@ -279,8 +278,9 @@ namespace dxvk {
         
         pDesc->Format        = resourceDesc.Format;
         pDesc->ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
-        pDesc->Texture3D.MipSlice = 0;
-        pDesc->Texture3D.WSize    = resourceDesc.Depth;
+        pDesc->Texture3D.MipSlice    = 0;
+        pDesc->Texture3D.FirstWSlice = 0;
+        pDesc->Texture3D.WSize       = resourceDesc.Depth;
       } return S_OK;
       
       default:
@@ -390,6 +390,9 @@ namespace dxvk {
           return E_INVALIDARG;
         }
         
+        if (pDesc->Texture3D.MipSlice >= resourceDesc.MipLevels)
+          return E_INVALIDARG;
+
         format    = resourceDesc.Format;
         numLayers = std::max(resourceDesc.Depth >> pDesc->Texture3D.MipSlice, 1u);
       } break;
@@ -421,6 +424,9 @@ namespace dxvk {
         break;
       
       case D3D11_UAV_DIMENSION_TEXTURE3D:
+        if (pDesc->Texture3D.FirstWSlice >= numLayers || !pDesc->Texture3D.WSize)
+          return E_INVALIDARG;
+
         if (pDesc->Texture3D.WSize > numLayers - pDesc->Texture3D.FirstWSlice)
           pDesc->Texture3D.WSize = numLayers - pDesc->Texture3D.FirstWSlice;
         break;
