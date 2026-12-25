@@ -1360,6 +1360,9 @@ namespace dxvk {
     DxvkContextFeatures     m_features;
     DxvkDescriptorState     m_descriptorState;
 
+    VkAddressCommandFlagsKHR m_vertexAddressFlags = 0u;
+    bool                     m_unrestrictedVertexAddress = false;
+
     Rc<DxvkDescriptorPool>  m_descriptorPool;
 
     Rc<DxvkResourceDescriptorHeap> m_descriptorHeap;

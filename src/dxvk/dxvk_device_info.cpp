@@ -44,8 +44,10 @@ namespace dxvk {
     HANDLE_EXT(extShaderStencilExport);            \
     HANDLE_EXT(extSwapchainMaintenance1);          \
     HANDLE_EXT(extTransformFeedback);              \
+    HANDLE_EXT(extVertexAddressBindingUnrestricted);\
     HANDLE_EXT(extVertexAttributeDivisor);         \
     HANDLE_EXT(khrCalibratedTimestamps);           \
+    HANDLE_EXT(khrDeviceAddressCommands);          \
     HANDLE_EXT(khrDeviceFault);                    \
     HANDLE_EXT(khrDynamicRenderingLocalRead);      \
     HANDLE_EXT(khrExternalMemoryWin32);            \
@@ -743,6 +745,9 @@ namespace dxvk {
   void DxvkDeviceCapabilities::disableUnusedFeatures(
     const DxvkInstance&               instance,
           bool                        safeMode) {
+    if (!m_featuresSupported.khrDeviceAddressCommands.deviceAddressCommands)
+      m_featuresSupported.extVertexAddressBindingUnrestricted.vertexAddressBindingUnrestricted = VK_FALSE;
+
     if (m_featuresSupported.extDescriptorHeap.descriptorHeap) {
       // Only enable descriptor heaps on drivers that are known to work and don't
       // have known performance regressions currently.
@@ -1310,6 +1315,10 @@ namespace dxvk {
 
       /* Required for present_timing */
       ENABLE_EXT(khrCalibratedTimestamps, false),
+
+      /* Bind vertex streams by device address */
+      ENABLE_EXT_FEATURE(khrDeviceAddressCommands, deviceAddressCommands, false),
+      ENABLE_EXT_FEATURE(extVertexAddressBindingUnrestricted, vertexAddressBindingUnrestricted, false),
 
       /* Hang debugging */
       ENABLE_EXT_FEATURE(khrDeviceFault, deviceFault, false),

@@ -70,6 +70,17 @@ namespace dxvk {
     if (m_device->features().core.features.variableMultisampleRate)
       m_features.set(DxvkContextFeature::VariableMultisampleRate);
 
+    if (m_device->features().khrDeviceAddressCommands.deviceAddressCommands
+     && m_device->vkd()->vkCmdBindVertexBuffers3KHR) {
+      // Suballocations can alias buffers with different usage flags.
+      m_vertexAddressFlags = VK_ADDRESS_COMMAND_UNKNOWN_STORAGE_BUFFER_USAGE_BIT_KHR;
+      if (m_device->features().extTransformFeedback.transformFeedback)
+        m_vertexAddressFlags |= VK_ADDRESS_COMMAND_UNKNOWN_TRANSFORM_FEEDBACK_BUFFER_USAGE_BIT_KHR;
+
+      m_unrestrictedVertexAddress = m_device->features()
+        .extVertexAddressBindingUnrestricted.vertexAddressBindingUnrestricted;
+    }
+
     // Check whether we can batch direct draws
     if (m_device->features().extMultiDraw.multiDraw
      && m_device->properties().extMultiDraw.maxMultiDrawCount >= DirectMultiDrawBatchSize)
@@ -7861,28 +7872,46 @@ namespace dxvk {
     if (unlikely(first == end))
       return;
     
+    const bool useAddresses = m_vertexAddressFlags && oldDynamicStrides;
+    bool validAddresses = true;
+    bool newDynamicStrides = true;
+
+    std::array<VkBindVertexBuffer3InfoKHR, MaxNumVertexBindings> bindings;
     std::array<VkBuffer,     MaxNumVertexBindings> buffers;
     std::array<VkDeviceSize, MaxNumVertexBindings> offsets;
     std::array<VkDeviceSize, MaxNumVertexBindings> lengths;
     std::array<VkDeviceSize, MaxNumVertexBindings> strides;
-    
-    bool newDynamicStrides = true;
 
-    // Set buffer handles and offsets for active bindings
+    auto setHandle = [&] (uint32_t i, const DxvkResourceBufferInfo& vbo, uint32_t stride) {
+      buffers[i] = vbo.buffer;
+      offsets[i] = vbo.offset;
+      lengths[i] = vbo.size;
+      strides[i] = stride;
+    };
+
     for (uint32_t i = first; i < end; i++) {
       uint32_t binding = m_state.gp.state.ilBindings[i].binding();
-      
       const auto& slice = m_state.vi.vertexBuffers[binding];
+
       if (likely(slice.length())) {
         auto vbo = slice.getSliceInfo();
         uint32_t stride = m_state.vi.vertexStrides[binding];
-        
-        buffers[i] = vbo.buffer;
-        offsets[i] = vbo.offset;
-        lengths[i] = vbo.size;
-        strides[i] = stride;
-
         newDynamicStrides &= !stride || stride >= m_state.vi.vertexExtents[i];
+
+        if (useAddresses) {
+          // getSliceInfo adds the slice offset even for buffers without a device address.
+          validAddresses &= vbo.gpuAddress > slice.offset()
+                         && (m_unrestrictedVertexAddress || stride <= vbo.size);
+
+          auto& info = bindings[i];
+          info.sType = VK_STRUCTURE_TYPE_BIND_VERTEX_BUFFER_3_INFO_KHR;
+          info.pNext = nullptr;
+          info.setStride = VK_TRUE;
+          info.addressRange = { vbo.gpuAddress, vbo.size, stride };
+          info.addressFlags = m_vertexAddressFlags;
+        } else {
+          setHandle(i, vbo, stride);
+        }
 
         if (m_flags.test(DxvkContextFlag::GpRenderPassUnsynchronized)
          || slice.buffer()->hasGfxStores()) {
@@ -7892,10 +7921,24 @@ namespace dxvk {
 
         m_cmd->track(slice.buffer(), DxvkAccess::Read);
       } else {
-        buffers[i] = VK_NULL_HANDLE;
-        offsets[i] = 0;
-        lengths[i] = 0;
-        strides[i] = 0;
+        validAddresses = false;
+        setHandle(i, {}, 0);
+      }
+    }
+
+    if (useAddresses) {
+      if (likely(validAddresses && newDynamicStrides)) {
+        m_cmd->cmdBindVertexBuffers3(first, end - first, bindings.data() + first);
+        return;
+      }
+
+      // Fall back for the entire range without tracking resources twice.
+      for (uint32_t i = first; i < end; i++) {
+        uint32_t binding = m_state.gp.state.ilBindings[i].binding();
+        const auto& slice = m_state.vi.vertexBuffers[binding];
+
+        if (slice.length())
+          setHandle(i, slice.getSliceInfo(), m_state.vi.vertexStrides[binding]);
       }
     }
 

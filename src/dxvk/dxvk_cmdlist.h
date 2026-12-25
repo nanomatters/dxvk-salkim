@@ -684,6 +684,15 @@ namespace dxvk {
         firstBinding, bindingCount, pBuffers, pOffsets,
         pSizes, pStrides);
     }
+
+
+    void cmdBindVertexBuffers3(
+            uint32_t                    firstBinding,
+            uint32_t                    bindingCount,
+      const VkBindVertexBuffer3InfoKHR* bindings) {
+      m_vkd->vkCmdBindVertexBuffers3KHR(getCmdBuffer(),
+        firstBinding, bindingCount, bindings);
+    }
     
     void cmdLaunchCuKernel(VkCuLaunchInfoNVX launchInfo) {
       m_cmd.execCommands = true;

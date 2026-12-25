@@ -509,6 +509,10 @@ namespace dxvk::vk {
     VULKAN_FN(vkGetCalibratedTimestampsKHR);
     #endif
 
+    #ifdef VK_KHR_device_address_commands
+    VULKAN_FN(vkCmdBindVertexBuffers3KHR);
+    #endif
+
     #ifdef VK_KHR_external_memory_win32
     VULKAN_FN(vkGetMemoryWin32HandleKHR);
     VULKAN_FN(vkGetMemoryWin32HandlePropertiesKHR);
